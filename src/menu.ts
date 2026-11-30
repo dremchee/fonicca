@@ -1,7 +1,13 @@
 import { getVersion } from '@tauri-apps/api/app'
 import { Menu, MenuItem, PredefinedMenuItem, Submenu } from '@tauri-apps/api/menu'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { t } from '@/i18n'
+import { openUrl } from '@tauri-apps/plugin-opener'
+import { i18n, t, type Locale } from '@/i18n'
+
+const documentationUrls: Record<Locale, string> = {
+  en: 'https://dremchee.github.io/fonicca/user-guide.html',
+  ru: 'https://dremchee.github.io/fonicca/ru/user-guide.html',
+}
 
 /**
  * The native menu bar: Tauri's default menu, built here so its items follow the
@@ -62,7 +68,18 @@ export async function installAppMenu(openSettings: () => void) {
       await item('CloseWindow', t('menu.file.closeWindow')),
     ],
   })
-  const help = await Submenu.new({ text: t('menu.help.title'), items: [] })
+  const help = await Submenu.new({
+    text: t('menu.help.title'),
+    items: [
+      await MenuItem.new({
+        id: 'documentation',
+        text: t('menu.help.documentation'),
+        action: () => {
+          void openUrl(documentationUrls[i18n.global.locale.value]).catch(console.error)
+        },
+      }),
+    ],
+  })
 
   const menu = await Menu.new({ items: [app, file, edit, view, window, help] })
   const previous = await menu.setAsAppMenu()

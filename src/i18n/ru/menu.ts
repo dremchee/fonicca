@@ -35,5 +35,6 @@ export default {
   },
   help: {
     title: 'Справка',
+    documentation: 'Документация',
   },
 } satisfies typeof en

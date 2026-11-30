@@ -33,5 +33,6 @@ export default {
   },
   help: {
     title: 'Help',
+    documentation: 'Documentation',
   },
 }
