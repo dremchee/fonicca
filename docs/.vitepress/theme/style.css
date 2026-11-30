@@ -36,9 +36,9 @@
 .VPHome .library-preview {
   width: 100%;
   height: auto;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
-  box-shadow: 0 16px 42px rgb(26 22 18 / 18%);
+  /* Match the screenshot's corner size as the image scales. */
+  border-radius: 1.6% / 2.6%;
+  box-shadow: 0 0 0 1px var(--vp-c-divider), 0 16px 42px rgb(26 22 18 / 18%);
 }
 
 .vp-doc img:not(.library-preview) {
