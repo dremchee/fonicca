@@ -172,43 +172,24 @@ pub fn apollo_start(app: AppHandle, state: State<'_, AppState>, id: i64) -> Resu
     Ok(())
 }
 fn register_output(state: &AppState, path: &Path) -> Result<i64> {
-    let (source_id, id) = index_output(&state.db_path, path)?;
-    let _ = state.watcher.watch(source_id, path.parent().unwrap());
-    state.scanner.request(source_id);
+    let (root, id) = index_output(&state.db_path, path)?;
+    let _ = state.watcher.watch(&root);
+    state.scanner.request(root.id);
     Ok(id)
 }
-fn index_output(db_path: &Path, path: &Path) -> Result<(i64, i64)> {
+fn index_output(db_path: &Path, path: &Path) -> Result<(crate::sources::Root, i64)> {
     let folder = path
         .parent()
         .ok_or_else(|| failure("missing output folder"))?;
-    let source_id = {
-        let conn = crate::db::open(db_path)?;
-        let mut stmt = conn.prepare("SELECT id,path FROM sources")?;
-        let sources = stmt
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if let Some((id, _)) = sources
-            .into_iter()
-            .filter(|(_, root)| folder.starts_with(root))
-            .max_by_key(|(_, p)| p.len())
-        {
-            id
-        } else {
-            conn.execute(
-                "INSERT INTO sources(path,added_at) VALUES(?1,unixepoch())",
-                [folder.to_string_lossy().as_ref()],
-            )?;
-            conn.last_insert_rowid()
-        }
-    };
-    crate::scan::scan_source(db_path, source_id, |_| {});
+    let root = crate::sources::register_outputs(db_path, folder, &[path.to_owned()])?;
+    crate::scan::scan_source(db_path, root.id, |_| {});
     let conn = crate::db::open(db_path)?;
     let id = conn.query_row(
         "SELECT id FROM samples WHERE path=?1",
         [path.to_string_lossy().as_ref()],
         |r| r.get(0),
     )?;
-    Ok((source_id, id))
+    Ok((root, id))
 }
 fn reflect(index: isize, length: usize) -> usize {
     if length <= 1 {

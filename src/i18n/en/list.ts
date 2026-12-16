@@ -54,9 +54,15 @@ export default {
     back: 'Back',
     howSimilar: 'How similar it sounds',
   },
+  drop: {
+    title: 'Add to library',
+    detail: 'Drop tracks or folders anywhere in this window',
+    unsupported: 'Drop a folder or a supported audio file.',
+    skipped: 'Skipped unavailable or unsupported files: {n}',
+  },
   empty: {
     noSamplesYet: 'No samples yet',
-    noSamplesYetText: 'Add a folder with samples to start. Files stay where they are — Fonicca only indexes them.',
+    noSamplesYetText: 'Drag tracks or folders into Fonicca. Your files stay where they are.',
     nothingMatches: 'Nothing matches',
     nothingMatchesText: 'Try another search or loosen the filters.',
     noFavorites: 'No favorites yet',

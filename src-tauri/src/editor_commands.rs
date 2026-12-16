@@ -474,9 +474,7 @@ pub async fn editor_save(
 /// Import/update only files under a library source. Save As outside the library
 /// never adds a whole unrelated folder to the user's sources.
 fn index_saved(conn: &rusqlite::Connection, path: &Path) -> Result<Option<i64>> {
-    let mut stmt = conn.prepare("SELECT id,path FROM sources")?;
-    let sources = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let Some((source, _)) = sources.into_iter().filter(|(_, root)| path.starts_with(root)).max_by_key(|(_, root)| root.len()) else { return Ok(None) };
+    let Some(source) = crate::sources::source_for_path(conn, path)? else { return Ok(None) };
     let info = crate::audio::probe(path)?;
     let meta = std::fs::metadata(path)?;
     let mtime = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
@@ -517,17 +515,7 @@ mod save_index_tests {
 /// Rescans the library folder that holds `path` right away instead of waiting for
 /// the watcher. False when no library folder holds it.
 pub(crate) fn rescan_containing(state: &AppState, path: &Path) -> Result<bool> {
-    let sources: Vec<(i64, String)> = {
-        let conn = state.db.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, path FROM sources")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-        rows
-    };
-    let source = sources
-        .into_iter()
-        .filter(|(_, root)| path.starts_with(root))
-        .max_by_key(|(_, root)| root.len())
-        .map(|(id, _)| id);
+    let source = crate::sources::source_for_path(&state.db.lock().unwrap(), path)?;
     if let Some(id) = source {
         state.scanner.request(id);
     }

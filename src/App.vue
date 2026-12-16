@@ -18,6 +18,7 @@ import { useStemsStore } from '@/stores/stems'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import LibraryToolbar from '@/components/LibraryToolbar.vue'
+import LibraryDropOverlay from '@/components/LibraryDropOverlay.vue'
 import LibraryLayout from '@/components/LibraryLayout.vue'
 import LibraryMiniPlayer from '@/components/LibraryMiniPlayer.vue'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -197,6 +198,7 @@ migrateLayout('fonicca-layout-rows', [['list'], ['editor'], ['list', 'editor']])
       </ResizablePanelGroup>
     </div>
   </LibraryLayout>
+  <LibraryDropOverlay @import="library.addPaths($event, true)" />
   <TrackInfoDialog />
   <BatchDialog />
   <StemDialog />

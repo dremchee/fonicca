@@ -79,7 +79,23 @@ fn run(db_path: &Path, source_id: i64, on_progress: &(impl Fn(ScanProgress) + Sy
 
     let mut seen: HashSet<i64> = HashSet::new();
     let mut changed: Vec<Candidate> = Vec::new();
-    for entry in WalkDir::new(&root).follow_links(false).into_iter().filter_entry(|entry| !entry.file_name().to_string_lossy().starts_with(".fonicca-stems-")).filter_map(|e| e.ok()) {
+    let mut paths = conn.prepare("SELECT path FROM source_files WHERE source_id = ?1")?
+        .query_map([source_id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let selected = !paths.is_empty();
+    if !selected {
+        paths.push(root);
+    }
+    // Never descend into a selected file that has since become a directory.
+    let entries = paths.iter().flat_map(|path| {
+        WalkDir::new(path)
+            .follow_links(false)
+            .max_depth(if selected { 0 } else { usize::MAX })
+            .into_iter()
+            .filter_entry(|entry| !entry.file_name().to_string_lossy().starts_with(".fonicca-stems-"))
+            .filter_map(|entry| entry.ok())
+    });
+    for entry in entries {
         if !entry.file_type().is_file() || !audio::is_audio_file(entry.path()) {
             continue;
         }
@@ -246,6 +262,85 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap()
+    }
+
+    #[test]
+    fn dropped_tracks_stay_selected_on_rescan_and_upgrade_to_a_full_folder() {
+        use crate::sources::{Input, register, register_outputs, source_for_path};
+
+        let (dir, _, db_path, _) = setup();
+        let folder = dir.path().join("Мои треки");
+        std::fs::create_dir(&folder).unwrap();
+        let kick = folder.join("Kick.WAV");
+        let hat = folder.join("Hat.wav");
+        let extra = folder.join("Other.wav");
+        for file in [&kick, &hat, &extra] {
+            write_sine(file, 44100, 1, 16, 0.1);
+        }
+        let mut conn = db::open(&db_path).unwrap();
+        let first = register(&mut conn, Input::classify(vec![kick.clone(), kick.clone()])).unwrap();
+        assert_eq!(first.scan.len(), 1);
+        let id = first.scan.values().next().unwrap().id;
+        assert_eq!(scan(&db_path, id).last().unwrap().changes, 1);
+        assert_eq!(source_for_path(&conn, &kick).unwrap(), Some(id));
+        assert_eq!(source_for_path(&conn, &extra).unwrap(), None);
+        let next = register(&mut conn, Input::classify(vec![kick.clone(), hat.clone()])).unwrap();
+        assert!(next.scan[&id].selected_only);
+        assert_eq!(scan(&db_path, id).last().unwrap().changes, 1);
+        assert_eq!(scan(&db_path, id).last().unwrap().changes, 0);
+        assert_eq!(rows(&db_path).len(), 2);
+
+        // A missing file must not turn a selection into a recursive scan.
+        std::fs::remove_file(&hat).unwrap();
+        scan(&db_path, id);
+        assert_eq!(rows(&db_path).len(), 1);
+        write_sine(&hat, 44100, 1, 16, 0.1);
+        let output = folder.join("Restored.wav");
+        write_sine(&output, 44100, 1, 16, 0.1);
+        assert_eq!(register_outputs(&db_path, &folder, &[output]).unwrap().id, id);
+        scan(&db_path, id);
+        assert_eq!(rows(&db_path).len(), 3);
+        let all = register(&mut conn, Input::classify(vec![folder])).unwrap();
+        assert!(!all.scan[&id].selected_only);
+        scan(&db_path, id);
+        assert_eq!(rows(&db_path).len(), 4);
+    }
+
+    #[test]
+    fn mixed_drop_reuses_roots_and_preserves_samples_when_adding_a_parent() {
+        use crate::sources::{Input, register};
+
+        let (dir, root, db_path, full) = setup();
+        let pack = dir.path().join("pack");
+        let nested = pack.join("Kit");
+        std::fs::create_dir_all(&nested).unwrap();
+        let loose = nested.join("Hat.wav");
+        let covered = root.join("drums/Kick.wav");
+        for file in [&loose, &covered, &pack.join("Bass.wav")] {
+            write_sine(file, 44100, 1, 16, 0.1);
+        }
+        let mut conn = db::open(&db_path).unwrap();
+        let note = pack.join("notes.txt");
+        std::fs::write(&note, "notes").unwrap();
+        let input = Input::classify(vec![covered.clone(), root, loose.clone(), note, pack.join("missing.wav")]);
+        assert_eq!(input.skipped, 2);
+        let first = register(&mut conn, input).unwrap();
+        assert_eq!(first.scan.len(), 2);
+        assert!(!first.scan[&full].selected_only);
+        for &id in first.scan.keys() {
+            scan(&db_path, id);
+        }
+        tag_and_favorite(&db_path, "Hat", &["bright"]);
+        let sample = sample_id(&db_path, "Hat").unwrap();
+        let old = first.scan.values().find(|r| r.selected_only).unwrap().id;
+        let next = register(&mut conn, Input::classify(vec![loose, nested, pack])).unwrap();
+        assert_eq!(next.removed, [old]);
+        assert_eq!(next.scan.len(), 1);
+        let id = next.scan.values().next().unwrap().id;
+        scan(&db_path, id);
+        assert_eq!(rows(&db_path).len(), 3);
+        assert_eq!(sample_id(&db_path, "Hat"), Some(sample));
+        assert_eq!(user_data(&db_path, "Hat"), (true, vec!["bright".into()]));
     }
 
     #[test]

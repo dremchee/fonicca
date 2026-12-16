@@ -20,6 +20,7 @@ mod natural_sort;
 mod overview;
 mod player;
 mod scan;
+mod sources;
 mod settings;
 mod stems;
 mod basic_pitch;
@@ -87,10 +88,7 @@ pub fn run() {
             let mut conn = db::open(&db_path)?;
             db::migrate(&mut conn)?;
             db::prune_detached(&conn)?;
-            let sources: Vec<(i64, String)> = conn
-                .prepare("SELECT id, path FROM sources")?
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
+            let sources = sources::roots(&conn)?;
 
             let handle = app.handle().clone();
             let analyzer = analyzer::Analyzer::start(db_path.clone(), move |p| {
@@ -118,12 +116,12 @@ pub fn run() {
             let settings = settings::SettingsStore::load(dir.join("settings.json"));
             // Before the sources are registered, so a disabled watcher never starts watching.
             watcher.set_enabled(settings.get().watch_folders);
-            for (id, path) in &sources {
-                if let Err(e) = watcher.watch(*id, std::path::Path::new(path)) {
-                    eprintln!("cannot watch {path}: {e}");
+            for root in &sources {
+                if let Err(e) = watcher.watch(root) {
+                    eprintln!("cannot watch {}: {e}", root.path.display());
                 }
                 // Pick up changes made while the app was closed.
-                scanner.request(*id);
+                scanner.request(root.id);
             }
             let player = player::Player::new(settings.get().output_device);
             app.manage(AppState {
@@ -195,7 +193,7 @@ pub fn run() {
             editor_commands::editor_save,
             commands::list_sources,
             commands::source_folders,
-            commands::add_source,
+            commands::add_paths,
             commands::remove_source,
             commands::rescan_source,
             commands::count_samples,

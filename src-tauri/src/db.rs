@@ -280,6 +280,14 @@ pub const MIGRATIONS: &[&str] = &[r#"
         path COLLATE FONICCA_NATURAL,
         id
     );
+"#, r#"
+    -- A source without a selection indexes the entire directory. Keep the
+    -- selection separate from samples so missing or hidden files stay scoped.
+    CREATE TABLE source_files (
+        source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        PRIMARY KEY (source_id, path)
+    ) WITHOUT ROWID;
 "#];
 
 /// How long user data of removed files is kept for possible reattachment.

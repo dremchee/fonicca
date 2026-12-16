@@ -396,7 +396,7 @@ async function confirmDeleteTag(id: number) {
                 @click="settings.dialogOpen = false; scope = { kind: 'source', id: s.id }"
               >
                 <button
-                  v-if="!library.sourceFolders.has(s.id) || library.sourceFolders.get(s.id)?.length"
+                  v-if="!s.selectedOnly && (!library.sourceFolders.has(s.id) || library.sourceFolders.get(s.id)?.length)"
                   class="grid size-4 shrink-0 place-items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   :aria-expanded="expandedSources.has(s.id)" :aria-busy="loadingSources.has(s.id)"
                   :aria-label="t(expandedSources.has(s.id) ? 'sidebar.collapseFolder' : 'sidebar.expandFolder', { name: folderName(s.path) })"
@@ -405,8 +405,8 @@ async function confirmDeleteTag(id: number) {
                   <ChevronRight class="size-3 transition-transform" :class="{ 'rotate-90': expandedSources.has(s.id) }" />
                 </button>
                 <span v-else class="size-4 shrink-0" />
-                <span class="i-lucide-folder shrink-0" />
-                <Hint :text="s.path" side="right">
+                <span class="shrink-0" :class="s.selectedOnly ? 'i-lucide-list-music' : 'i-lucide-folder'" />
+                <Hint :text="s.selectedOnly ? `${t('sidebar.selectedOnly')} · ${s.path}` : s.path" side="right">
                   <button
                     class="min-w-0 flex-1 truncate rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     :aria-current="isActive({ kind: 'source', id: s.id }) ? 'page' : undefined"

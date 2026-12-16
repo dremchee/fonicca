@@ -2,6 +2,7 @@ export default {
   hideSidebar: 'Hide sidebar',
   showSidebar: 'Show sidebar',
   resizeSidebar: 'Resize sidebar',
+  selectedOnly: 'Selected tracks only',
   addFolders: 'Add folders',
   backToLibrary: 'Back to library',
   settings: 'Settings',
@@ -24,7 +25,7 @@ export default {
   tagName: 'Tag name',
   deleteTag: 'Delete tag',
   empty: {
-    folders: 'Add a folder with samples to start. Files stay where they are — Fonicca only indexes them.',
+    folders: 'Drag tracks or folders into Fonicca. Your files stay where they are.',
     collections: 'No collections',
     tags: 'Select samples and press T to tag them.',
   },

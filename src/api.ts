@@ -7,6 +7,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 export interface Source {
   id: number
   path: string
+  selectedOnly?: boolean
   sampleCount: number
 }
 
@@ -282,7 +283,7 @@ export const DUPLICATES_VERIFIED_EVENT = 'duplicates-verified'
 export const api = {
   listSources: () => invoke<Source[]>('list_sources'),
   sourceFolders: (sourceId: number) => invoke<SourceFolder[]>('source_folders', { sourceId }),
-  addSource: (path: string) => invoke<number>('add_source', { path }),
+  addPaths: (paths: string[]) => invoke<{ sources: number[], skipped: number }>('add_paths', { paths }),
   removeSource: (id: number) => invoke<void>('remove_source', { id }),
   rescanSource: (id: number) => invoke<void>('rescan_source', { id }),
   countSamples: (filter: SampleFilter) => invoke<number>('count_samples', { filter }),
@@ -371,12 +372,31 @@ function getDragIcon(): string {
   return dragIcon
 }
 
+// A native drag started in the library can re-enter its own window. The
+// command can resolve before the drag ends, so use the plugin's end callback.
+let outgoing: Set<string> | undefined
+
+export function isOutgoingDrag(paths: string[]) {
+  return outgoing && paths.every(path => outgoing?.has(path))
+}
+
 /** Starts a native OS drag of the given files (e.g. into a DAW). */
 export function startFileDrag(paths: string[]) {
+  const onEvent = new Channel()
+  const items = new Set(paths)
+  const finish = () => {
+    if (outgoing === items) outgoing = undefined
+  }
+  onEvent.onmessage = finish
+  const image = getDragIcon()
+  outgoing = items
   return invoke('plugin:drag|start_drag', {
     item: paths,
-    image: getDragIcon(),
+    image,
     options: { mode: 'copy' },
-    onEvent: new Channel(),
+    onEvent,
+  }).catch((error) => {
+    finish()
+    throw error
   })
 }

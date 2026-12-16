@@ -457,32 +457,12 @@ fn link_stems_named(conn: &rusqlite::Connection, parent_id: i64, ids: &[i64], na
     tx.commit()?;
     Ok(())
 }
-fn import_files(db_path: &Path, paths: &[PathBuf]) -> Result<(i64, Vec<i64>)> {
+fn import_files(db_path: &Path, paths: &[PathBuf]) -> Result<(crate::sources::Root, Vec<i64>)> {
     let folder = paths[0]
         .parent()
         .ok_or_else(|| failure("missing output directory"))?;
-    let source_id = {
-        let conn = crate::db::open(db_path)?;
-        let mut stmt = conn.prepare("SELECT id,path FROM sources")?;
-        let sources = stmt
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if let Some((id, _)) = sources
-            .into_iter()
-            .filter(|(_, root)| folder.starts_with(root))
-            .max_by_key(|(_, p)| p.len())
-        {
-            id
-        } else {
-            conn.execute(
-                "INSERT INTO sources(path,added_at) VALUES(?1,strftime('%s','now'))",
-                [folder.to_string_lossy().as_ref()],
-            )?;
-            let id = conn.last_insert_rowid();
-            id
-        }
-    };
-    crate::scan::scan_source(db_path, source_id, |_| {});
+    let root = crate::sources::register_outputs(db_path, folder, paths)?;
+    crate::scan::scan_source(db_path, root.id, |_| {});
     let conn = crate::db::open(db_path)?;
     let mut ids = Vec::new();
     for path in paths {
@@ -493,16 +473,11 @@ fn import_files(db_path: &Path, paths: &[PathBuf]) -> Result<(i64, Vec<i64>)> {
         )?;
         ids.push(id);
     }
-    Ok((source_id, ids))
+    Ok((root, ids))
 }
 fn import(state: &AppState, paths: &[PathBuf]) -> Result<Vec<i64>> {
-    let (source_id, ids) = import_files(&state.db_path, paths)?;
-    let root: String = state.db.lock().unwrap().query_row(
-        "SELECT path FROM sources WHERE id=?1",
-        [source_id],
-        |r| r.get(0),
-    )?;
-    let _ = state.watcher.watch(source_id, Path::new(&root));
+    let (root, ids) = import_files(&state.db_path, paths)?;
+    let _ = state.watcher.watch(&root);
     Ok(ids)
 }
 

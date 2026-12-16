@@ -1,8 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::params;
 use serde::Serialize;
 use tauri::{Manager, State};
 
@@ -19,18 +17,19 @@ pub struct Source {
     id: i64,
     path: String,
     sample_count: i64,
+    selected_only: bool,
 }
 
 #[tauri::command]
 pub fn list_sources(state: State<'_, AppState>) -> Result<Vec<Source>> {
     let conn = state.db.lock().unwrap();
     let mut stmt = conn.prepare(
-        "SELECT s.id, s.path, COUNT(x.id) FROM sources s
+        "SELECT s.id, s.path, COUNT(x.id), EXISTS(SELECT 1 FROM source_files WHERE source_id = s.id) FROM sources s
          LEFT JOIN samples x ON x.source_id = s.id
          GROUP BY s.id ORDER BY s.path COLLATE NOCASE",
     )?;
     let rows = stmt
-        .query_map([], |r| Ok(Source { id: r.get(0)?, path: r.get(1)?, sample_count: r.get(2)? }))?
+        .query_map([], |r| Ok(Source { id: r.get(0)?, path: r.get(1)?, sample_count: r.get(2)?, selected_only: r.get(3)? }))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -40,26 +39,30 @@ pub fn source_folders(state: State<'_, AppState>, source_id: i64) -> Result<Vec<
     library::source_folders(&state.db.lock().unwrap(), source_id)
 }
 
+#[derive(Serialize)]
+pub struct AddedPaths {
+    sources: Vec<i64>,
+    skipped: usize,
+}
+
 #[tauri::command]
-pub fn add_source(state: State<'_, AppState>, path: String) -> Result<i64> {
-    if !PathBuf::from(&path).is_dir() {
-        return Err(Error::Other(format!("not a folder: {path}")));
-    }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    let id: i64 = {
-        let conn = state.db.lock().unwrap();
-        conn.query_row(
-            "INSERT INTO sources (path, added_at) VALUES (?1, ?2)
-             ON CONFLICT(path) DO UPDATE SET path = excluded.path RETURNING id",
-            params![path, now],
-            |r| r.get(0),
-        )?
-    };
-    if let Err(e) = state.watcher.watch(id, std::path::Path::new(&path)) {
-        eprintln!("cannot watch {path}: {e}");
-    }
-    state.scanner.request(id);
-    Ok(id)
+pub async fn add_paths(app: tauri::AppHandle, paths: Vec<PathBuf>) -> Result<AddedPaths> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let input = crate::sources::Input::classify(paths);
+        let skipped = input.skipped;
+        let registration = crate::sources::register(&mut state.db.lock().unwrap(), input)?;
+        for id in registration.removed {
+            state.watcher.unwatch(id);
+        }
+        for root in registration.scan.values() {
+            if let Err(e) = state.watcher.watch(root) {
+                eprintln!("cannot watch {}: {e}", root.path.display());
+            }
+            state.scanner.request(root.id);
+        }
+        Ok(AddedPaths { sources: registration.scan.into_keys().collect(), skipped })
+    }).await.map_err(|e| Error::Other(e.to_string()))?
 }
 
 #[tauri::command]

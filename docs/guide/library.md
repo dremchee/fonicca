@@ -4,6 +4,8 @@ Fonicca builds a library from folders you already use. It reads the original aud
 
 ## Add a source folder {#add-folders}
 
+Drag tracks, folders or both from your file manager into the main Fonicca window. A folder includes its subfolders. If you drop individual tracks, only those files are indexed under their parent folder. Drop the folder later to include the rest.
+
 1. Click **+** beside **Folders**, or open **Settings → Library → Add folders…**.
 2. Choose a folder containing audio. Fonicca scans it and its subfolders. Repeat for sample packs, project exports or recordings stored elsewhere.
 3. Open the folder from the sidebar and start [auditioning samples](playback.md). Tracks appear while indexing is in progress. Tempo, key, loudness and category can arrive later as [analysis](search.md#analysis) runs.

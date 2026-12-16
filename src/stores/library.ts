@@ -492,11 +492,34 @@ export const useLibraryStore = defineStore('library', () => {
   async function addSources() {
     const picked = await open({ directory: true, multiple: true, title: t('list.dialogs.addFoldersTitle') })
     const paths = Array.isArray(picked) ? picked : picked ? [picked] : []
-    for (const path of paths) {
-      const id = await api.addSource(path)
-      scans.set(id, { sourceId: id, processed: 0, total: 0, done: false, changes: 0, error: null })
+    await addPaths(paths)
+  }
+
+  async function addPaths(paths: string[], reveal = false) {
+    if (!paths.length) return
+    const revision = navigationRevision
+    try {
+      const result = await api.addPaths(paths)
+      if (!result.sources.length) {
+        toast.warning(t('list.drop.unsupported'))
+        return
+      }
+      if (result.skipped)
+        toast.warning(t('list.drop.skipped', { n: formatNumber(result.skipped) }))
+      await loadSources()
+      const current = scope.value
+      if (reveal && revision === navigationRevision) {
+        query.value = ''
+        clearAnalysisFilters()
+        scope.value = result.sources.length === 1 ? { kind: 'source', id: result.sources[0] } : { kind: 'all' }
+      }
+      else if (current.kind === 'source' && !sources.value.some(s => s.id === current.id)) {
+        scope.value = { kind: 'all' }
+      }
     }
-    await loadSources()
+    catch (error) {
+      toast.error(String(error))
+    }
   }
 
   async function removeSource(id: number) {
@@ -667,6 +690,7 @@ export const useLibraryStore = defineStore('library', () => {
     exportUserData,
     importUserData,
     addSources,
+    addPaths,
     removeSource,
     rescanSource,
     loadSources,

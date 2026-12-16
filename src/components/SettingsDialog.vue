@@ -239,13 +239,13 @@ function keyLabel(k: string) {
                   {{ t('settings.library.noFolders') }}
                 </div>
                 <div v-for="s in sources" :key="s.id" class="row">
-                  <span class="i-lucide-folder text-muted-foreground shrink-0" />
+                  <span class="text-muted-foreground shrink-0" :class="s.selectedOnly ? 'i-lucide-list-music' : 'i-lucide-folder'" />
                   <div class="row-text">
                     <div class="row-title truncate">
                       {{ folderName(s.path) }}
                     </div>
                     <div class="row-desc truncate tabular" :title="s.path">
-                      {{ scanLabel(s.id) ?? samplesLabel(s.sampleCount) }} · {{ s.path }}
+                      {{ scanLabel(s.id) ?? samplesLabel(s.sampleCount) }} · <template v-if="s.selectedOnly">{{ t('sidebar.selectedOnly') }} · </template>{{ s.path }}
                     </div>
                   </div>
                   <div class="flex gap-0.5">

@@ -10,6 +10,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use crate::audio;
 use crate::error::{Error, Result};
 use crate::scan;
+use crate::sources::Root;
 
 /// Runs scans on background threads, at most one per source at a time.
 /// A request for a source that is already scanning queues exactly one rerun.
@@ -42,6 +43,9 @@ impl Scanner {
         }
         let this = Arc::clone(self);
         std::thread::spawn(move || loop {
+            (this.on_progress)(scan::ScanProgress {
+                source_id, processed: 0, total: 0, done: false, changes: 0, error: None,
+            });
             scan::scan_source(&this.db_path, source_id, &this.on_progress);
             let mut jobs = this.jobs.lock().unwrap();
             let job = jobs.entry(source_id).or_default();
@@ -61,10 +65,14 @@ const QUIET_PERIOD: Duration = Duration::from_millis(800);
 /// Rescan at least this often while changes keep arriving.
 const MAX_DELAY: Duration = Duration::from_secs(5);
 
+fn mode(root: &Root) -> RecursiveMode {
+    if root.selected_only { RecursiveMode::NonRecursive } else { RecursiveMode::Recursive }
+}
+
 /// Watches every source folder and requests a rescan of the affected source on change.
 pub struct LibraryWatcher {
     watcher: Mutex<Option<RecommendedWatcher>>,
-    roots: Arc<Mutex<HashMap<i64, PathBuf>>>,
+    roots: Arc<Mutex<HashMap<i64, Root>>>,
     /// Off: roots are still tracked, but nothing is watched until it is turned back on.
     enabled: Mutex<bool>,
     scanner: Arc<Scanner>,
@@ -72,7 +80,7 @@ pub struct LibraryWatcher {
 
 impl LibraryWatcher {
     pub fn new(scanner: Arc<Scanner>) -> Self {
-        let roots: Arc<Mutex<HashMap<i64, PathBuf>>> = Arc::default();
+        let roots: Arc<Mutex<HashMap<i64, Root>>> = Arc::default();
         let (tx, rx) = mpsc::channel::<notify::Result<notify::Event>>();
         let watcher = match notify::recommended_watcher(tx) {
             Ok(w) => Some(w),
@@ -92,22 +100,33 @@ impl LibraryWatcher {
         Self { watcher: Mutex::new(watcher), roots, enabled: Mutex::new(true), scanner }
     }
 
-    pub fn watch(&self, source_id: i64, path: &Path) -> Result<()> {
+    pub fn watch(&self, source: &Root) -> Result<()> {
         // Events carry resolved paths (e.g. /private/var for /var), so match on those.
-        let root = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        if *self.enabled.lock().unwrap() {
+        let mut root = source.clone();
+        if let Ok(path) = std::fs::canonicalize(&root.path) {
+            root.path = path;
+        }
+        let enabled = self.enabled.lock().unwrap();
+        let mut roots = self.roots.lock().unwrap();
+        if roots.get(&root.id) == Some(&root) {
+            return Ok(());
+        }
+        if *enabled {
             if let Some(w) = self.watcher.lock().unwrap().as_mut() {
-                w.watch(&root, RecursiveMode::Recursive).map_err(|e| Error::Other(e.to_string()))?;
+                if let Some(old) = roots.remove(&root.id) {
+                    let _ = w.unwatch(&old.path);
+                }
+                w.watch(&root.path, mode(&root)).map_err(|e| Error::Other(e.to_string()))?;
             }
         }
-        self.roots.lock().unwrap().insert(source_id, root);
+        roots.insert(root.id, root);
         Ok(())
     }
 
     pub fn unwatch(&self, source_id: i64) {
         let root = self.roots.lock().unwrap().remove(&source_id);
         if let (Some(root), Some(w)) = (root, self.watcher.lock().unwrap().as_mut()) {
-            let _ = w.unwatch(&root);
+            let _ = w.unwatch(&root.path);
         }
     }
 
@@ -122,9 +141,9 @@ impl LibraryWatcher {
         let roots = self.roots.lock().unwrap().clone();
         if let Some(w) = self.watcher.lock().unwrap().as_mut() {
             for root in roots.values() {
-                let result = if on { w.watch(root, RecursiveMode::Recursive) } else { w.unwatch(root) };
+                let result = if on { w.watch(&root.path, mode(root)) } else { w.unwatch(&root.path) };
                 if let Err(e) = result {
-                    eprintln!("cannot {} {}: {e}", if on { "watch" } else { "unwatch" }, root.display());
+                    eprintln!("cannot {} {}: {e}", if on { "watch" } else { "unwatch" }, root.path.display());
                 }
             }
         }
@@ -147,7 +166,7 @@ fn is_relevant(path: &Path) -> bool {
 
 fn debounce_loop(
     rx: mpsc::Receiver<notify::Result<notify::Event>>,
-    roots: &Mutex<HashMap<i64, PathBuf>>,
+    roots: &Mutex<HashMap<i64, Root>>,
     scanner: &Arc<Scanner>,
 ) {
     let mut pending: HashSet<i64> = HashSet::new();
@@ -171,7 +190,9 @@ fn debounce_loop(
             if !matches!(event.kind, EventKind::Access(_)) {
                 let roots = roots.lock().unwrap();
                 for path in event.paths.iter().filter(|p| is_relevant(p)) {
-                    if let Some((&id, _)) = roots.iter().find(|(_, root)| path.starts_with(root)) {
+                    for (&id, _) in roots.iter().filter(|(_, root)| {
+                        if root.selected_only { path.parent() == Some(&root.path) } else { path.starts_with(&root.path) }
+                    }) {
                         pending.insert(id);
                         first_change.get_or_insert_with(Instant::now);
                     }
@@ -218,7 +239,7 @@ mod tests {
             }
         });
         let watcher = LibraryWatcher::new(Arc::clone(&scanner));
-        watcher.watch(id, &root).unwrap();
+        watcher.watch(&Root { id, path: root.clone(), selected_only: false }).unwrap();
         std::thread::sleep(Duration::from_millis(300));
 
         // Ignored sidecar file, then a real sample.
